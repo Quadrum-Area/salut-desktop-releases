@@ -18,16 +18,23 @@ fetch() { curl -fsSL --proto '=https' --retry 2 "$@"; }
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-[[ $(uname -m) == arm64 ]] || fail "$APP există doar pentru Mac-uri cu Apple Silicon (M1 sau mai nou)."
+case "$(uname -m)" in arm64) arch=arm64; platform=darwin-aarch64 ;; *) arch=x86_64; platform=darwin-x86_64 ;; esac
 
 echo "Descarc $APP din $REPO…"
-fetch "$base/Salut_aarch64.app.tar.gz" -o "$work/app.tar.gz"
+fetch "$base/latest.json" -o "$work/latest.json" 2>/dev/null || fail "Nu am putut citi ultimul release din $REPO (încă nu există unul publicat sau nu e conexiune)."
+version="$(plutil -extract version raw -o - "$work/latest.json")"
+url="$(plutil -extract "platforms.$platform.url" raw -o - "$work/latest.json" 2>/dev/null)" ||
+  fail "$APP $version nu are o versiune pentru acest Mac ($arch)."
+[[ $url == "https://github.com/$REPO/releases/"* ]] || fail "Adresă neașteptată în latest.json: $url"
+fetch "$url" -o "$work/app.tar.gz"
 mkdir "$work/x"
 tar -xzf "$work/app.tar.gz" -C "$work/x"
 app="$work/x/$APP.app"
 [[ -d $app ]] || fail "Arhiva nu conține $APP.app."
 [[ "$(plist CFBundleIdentifier "$app/Contents/Info.plist")" == "$BUNDLE_ID" ]] || fail "Arhiva conține altă aplicație."
-version="$(plist CFBundleShortVersionString "$app/Contents/Info.plist")"
+[[ "$(plist CFBundleShortVersionString "$app/Contents/Info.plist")" == "$version" ]] || fail "Versiunea din arhivă nu e $version."
+exe="$app/Contents/MacOS/$(plist CFBundleExecutable "$app/Contents/Info.plist")"
+[[ " $(lipo -archs "$exe") " == *" $arch "* ]] || fail "$APP $version nu rulează pe acest Mac ($arch)."
 codesign --verify --deep --strict "$app" 2>/dev/null || fail "Semnătura de cod a aplicației nu e validă."
 xattr -dr com.apple.quarantine "$app" 2>/dev/null || true
 
